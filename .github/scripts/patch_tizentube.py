@@ -16,20 +16,20 @@ sponsor = root / "features" / "sponsorblock.js"
 replace_once(
     sponsor,
     """    const resp = await fetch(
-      \`${sponsorblockAPI}/skipSegments/\${videoHash}?categories=\${encodeURIComponent(
+      `${sponsorblockAPI}/skipSegments/${videoHash}?categories=${encodeURIComponent(
         JSON.stringify(categories)
-      )}\`
+      )}`
     );
     const results = await resp.json();
 """,
     """    let results;
     try {
-      const requestUrl = \`${sponsorblockAPI}/skipSegments/\${videoHash}?categories=\${encodeURIComponent(
+      const requestUrl = `${sponsorblockAPI}/skipSegments/${videoHash}?categories=${encodeURIComponent(
         JSON.stringify(categories)
-      )}\`;
+      )}`;
       const response = await fetch(requestUrl);
       if (!response.ok) {
-        throw new Error(\`SponsorBlock API returned HTTP \${response.status}\`);
+        throw new Error(`SponsorBlock API returned HTTP ${response.status}`);
       }
       results = await response.json();
       if (!Array.isArray(results)) {
