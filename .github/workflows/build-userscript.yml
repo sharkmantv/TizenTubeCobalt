@@ -1,0 +1,73 @@
+name: Build patched TizenTube userscript
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/build-userscript.yml"
+      - ".github/scripts/patch_tizentube.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-userscript:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the Cobalt fork
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            .github/workflows/build-userscript.yml
+            .github/scripts/patch_tizentube.py
+            u.js
+          sparse-checkout-cone-mode: false
+
+      - name: Check out the TizenTube userscript source
+        uses: actions/checkout@v4
+        with:
+          repository: reisxd/TizenTube
+          ref: main
+          path: upstream
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: upstream/mods/package-lock.json
+
+      - name: Apply SponsorBlock and ad-filter updates
+        run: python3 .github/scripts/patch_tizentube.py upstream/mods
+
+      - name: Build the userscript bundle
+        working-directory: upstream/mods
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Validate and publish the bundle
+        run: |
+          test -s upstream/dist/userScript.js
+          grep -q "skipSegments" upstream/dist/userScript.js
+          grep -q "promotedVideoRenderer" upstream/dist/userScript.js
+          cp upstream/dist/userScript.js u.js
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add u.js
+          if ! git diff --cached --quiet; then
+            git commit -m "Build patched TizenTube userscript"
+            git push origin HEAD:main
+          fi
+
+      - name: Upload the built userscript
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-tizentube-userscript
+          path: u.js
+          if-no-files-found: error
