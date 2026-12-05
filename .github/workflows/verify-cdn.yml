@@ -22,6 +22,10 @@ jobs:
             "https://cdn.jsdelivr.net/gh/sharkmantv/TizenTubeCobalt@mainxx/u.js" \
             -o /tmp/u.js
           cmp u.js /tmp/u.js
-          sha256sum u.js /tmp/u.js
+          curl -fL --retry 3 --retry-all-errors \
+            "https://cdn.jsdelivr.net/gh/sharkmantv/TizenTubeCobalt@mainxx/u.js?v=2.0.4" \
+            -o /tmp/u-version.js
+          cmp u.js /tmp/u-version.js
+          sha256sum u.js /tmp/u.js /tmp/u-version.js
           grep -q "skipSegments" /tmp/u.js
           grep -q "promotedVideoRenderer" /tmp/u.js
