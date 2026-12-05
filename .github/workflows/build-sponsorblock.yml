@@ -1,0 +1,298 @@
+name: Build patched TizenTube userscript
+
+on:
+  push:
+    branches: [s]
+    paths:
+      - '.github/workflows/build-sponsorblock.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout this Cobalt fork
+        uses: actions/checkout@v4
+
+      - name: Checkout TizenTube userscript source
+        uses: actions/checkout@v4
+        with:
+          repository: reisxd/TizenTube
+          ref: main
+          path: tizentube
+          persist-credentials: false
+
+      - name: Patch SponsorBlock and ad filtering
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          def literal(source, old, new, label):
+              count = source.count(old)
+              if count != 1:
+                  raise SystemExit(f"{label}: expected one match, found {count}")
+              return source.replace(old, new, 1)
+
+          def regex_once(source, pattern, replacement, label):
+              updated, count = re.subn(pattern, lambda _: replacement, source, count=1, flags=re.S)
+              if count != 1:
+                  raise SystemExit(f"{label}: expected one match, found {count}")
+              return updated
+
+          sb_path = Path("tizentube/mods/features/sponsorblock.js")
+          sb = sb_path.read_text(encoding="utf-8")
+
+          sb = regex_once(
+              sb,
+              r"    const resp = await fetch\([\s\S]*?    const results = await resp\.json\(\);\n",
+              """    let results;
+              try {
+                const requestUrl =
+                  sponsorblockAPI + '/skipSegments/' + videoHash +
+                  '?categories=' + encodeURIComponent(JSON.stringify(categories));
+                const resp = await fetch(requestUrl);
+                if (!resp.ok) {
+                  throw new Error('SponsorBlock API returned HTTP ' + resp.status);
+                }
+                results = await resp.json();
+                if (!Array.isArray(results)) {
+                  throw new Error('SponsorBlock API returned an invalid response');
+                }
+              } catch (err) {
+                console.warn(this.videoID, 'SponsorBlock lookup failed:', err);
+                this.segments = [];
+                return;
+              }
+          """,
+              "SponsorBlock API error handling",
+          )
+          sb = literal(sb, "if (isOldUI && sliderRect) {",
+                       "if (isOldUI && sliderRect && this.segmentsoverlay) {",
+                       "overlay initialisation guard")
+          sb = literal(
+              sb,
+              "        if (document.querySelector('ytlr-progress-bar').getAttribute('hybridnavfocusable') === 'false') {",
+              "        const progressBar = document.querySelector('ytlr-progress-bar');\n        if (progressBar && progressBar.getAttribute('hybridnavfocusable') === 'false') {",
+              "progress-bar null guard",
+          )
+          sb = literal(
+              sb,
+              """    if (this.video.paused) {
+                console.info(this.videoID, 'Currently paused, ignoring...');
+                return;
+              }
+
+              // Sometimes timeupdate event (that calls scheduleSkip) gets fired right before
+          """,
+              """    if (!this.video || !Array.isArray(this.segments) || !this.segments.length) {
+                console.info(this.videoID, 'No active video or SponsorBlock segments, ignoring...');
+                return;
+              }
+
+              if (this.video.paused) {
+                console.info(this.videoID, 'Currently paused, ignoring...');
+                return;
+              }
+
+              // Sometimes timeupdate event (that calls scheduleSkip) gets fired right before
+          """,
+              "schedule guard",
+          )
+          sb = regex_once(
+              sb,
+              r"    const nextSegments = this\.segments\.filter\([\s\S]*?\n    \);\n",
+              """    const currentTime = this.video.currentTime;
+              const nextSegments = this.segments.filter((seg) =>
+                Array.isArray(seg.segment) &&
+                Number.isFinite(seg.segment[0]) &&
+                Number.isFinite(seg.segment[1]) &&
+                seg.segment[1] > currentTime &&
+                seg.segment[0] <= currentTime + 30
+              );
+          """,
+              "seek and late-timeupdate segment detection",
+          )
+          sb = literal(sb, "      start - this.video.currentTime\n",
+                       "      Math.max(0, start - currentTime)\n",
+                       "non-negative skip delay")
+          sb = literal(
+              sb,
+              "    this.nextSkipTimeout = setTimeout(() => {\n      if (this.video.paused) {",
+              "    this.nextSkipTimeout = setTimeout(() => {\n      if (!this.active || !this.video || this.video.paused) {",
+              "skip callback state guard",
+          )
+          sb = literal(
+              sb,
+              """        if (this.video.duration - end < 1) {
+                        this.video.currentTime = end - 1;
+                      } else this.video.currentTime = end;
+          """,
+              """        if (this.video.currentTime < end) {
+                        if (this.video.duration - end < 1) {
+                          this.video.currentTime = end - 1;
+                        } else {
+                          this.video.currentTime = end;
+                        }
+                      }
+          """,
+              "avoid seeking backwards after timer drift",
+          )
+          sb = literal(sb, "    }, (start - this.video.currentTime) * 1000);",
+                       "    }, Math.max(0, (start - currentTime) * 1000));",
+                       "non-negative timer delay")
+          sb_path.write_text(sb, encoding="utf-8")
+
+          ad_path = Path("tizentube/mods/features/adblock.js")
+          ad = ad_path.read_text(encoding="utf-8")
+          ad = literal(
+              ad,
+              "const origParse = JSON.parse;\n",
+              """// Additional ad renderer markers used by newer YouTube TV responses.
+          const AD_RENDERER_KEYS = new Set([
+            'adSlotRenderer',
+            'promotedVideoRenderer',
+            'promotedSparklesWebRenderer',
+            'compactPromotedVideoRenderer',
+            'promotedItemRenderer',
+            'inFeedAdLayoutRenderer',
+            'displayAdRenderer',
+            'instreamVideoAdRenderer',
+            'companionAdRenderer',
+            'playerAdRenderer',
+            'adPlacementRenderer',
+            'adLayoutRenderer',
+            'videoAdRenderer',
+            'searchVideoAdRenderer'
+          ]);
+
+          function isAdRenderer(item) {
+            if (!item || typeof item !== 'object') return false;
+            if (item.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_AD') return true;
+            if (item.tileRenderer?.adClientParams?.isAd || item.tileRenderer?.isAd === true) return true;
+            if (item.command?.reelWatchEndpoint?.adClientParams?.isAd) return true;
+            return Object.keys(item).some((key) => AD_RENDERER_KEYS.has(key));
+          }
+
+          function removeAdRenderers(items) {
+            return Array.isArray(items) ? items.filter((item) => !isAdRenderer(item)) : items;
+          }
+
+          const origParse = JSON.parse;
+          """,
+              "additional ad renderer filters",
+          )
+          ad = literal(
+              ad,
+              """        r.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.sectionListRenderer.contents =
+                    r.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.sectionListRenderer.contents.filter(
+                      (elm) => !elm.adSlotRenderer
+                    );
+          """,
+              """        r.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.sectionListRenderer.contents =
+                    removeAdRenderers(r.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.sectionListRenderer.contents);
+          """,
+              "home section ad filtering",
+          )
+          ad = literal(
+              ad,
+              "      addLongPress(r.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.gridRenderer.items);",
+              """      if (adBlockEnabled) {
+                    r.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.gridRenderer.items =
+                      removeAdRenderers(r.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.gridRenderer.items);
+                  }
+                  addLongPress(r.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.gridRenderer.items);""",
+              "home grid ad filtering",
+          )
+          ad = literal(
+              ad,
+              """    if (r?.continuationContents?.horizontalListContinuation?.items) {
+                    deArrowify(r.continuationContents.horizontalListContinuation.items);
+          """,
+              """    if (r?.continuationContents?.horizontalListContinuation?.items) {
+                    if (adBlockEnabled) {
+                      r.continuationContents.horizontalListContinuation.items =
+                        removeAdRenderers(r.continuationContents.horizontalListContinuation.items);
+                    }
+                    deArrowify(r.continuationContents.horizontalListContinuation.items);
+          """,
+              "horizontal continuation ad filtering",
+          )
+          ad = literal(
+              ad,
+              """    if (r?.continuationContents?.gridContinuation?.items) {
+                    addLongPress(r.continuationContents.gridContinuation.items);
+                  }
+          """,
+              """    if (r?.continuationContents?.gridContinuation?.items) {
+                    if (adBlockEnabled) {
+                      r.continuationContents.gridContinuation.items =
+                        removeAdRenderers(r.continuationContents.gridContinuation.items);
+                    }
+                    addLongPress(r.continuationContents.gridContinuation.items);
+                  }
+          """,
+              "grid continuation ad filtering",
+          )
+          ad = literal(
+              ad,
+              """function processShelves(shelves, shouldAddPreviews = true) {
+            for (const shelve of shelves) {
+          """,
+              """function processShelves(shelves, shouldAddPreviews = true) {
+            if (!Array.isArray(shelves)) return;
+            if (configRead('enableAdBlock')) {
+              for (let i = shelves.length - 1; i >= 0; i--) {
+                if (isAdRenderer(shelves[i])) shelves.splice(i, 1);
+              }
+            }
+            for (const shelve of shelves) {
+          """,
+              "section shelf ad filtering",
+          )
+          ad = literal(
+              ad,
+              """      if (!shelve.shelfRenderer.content?.horizontalListRenderer?.items) continue;
+                  deArrowify(shelve.shelfRenderer.content.horizontalListRenderer.items);
+          """,
+              """      if (!shelve.shelfRenderer.content?.horizontalListRenderer?.items) continue;
+                  if (configRead('enableAdBlock')) {
+                    shelve.shelfRenderer.content.horizontalListRenderer.items =
+                      removeAdRenderers(shelve.shelfRenderer.content.horizontalListRenderer.items);
+                  }
+                  deArrowify(shelve.shelfRenderer.content.horizontalListRenderer.items);
+          """,
+              "shelf item ad filtering",
+          )
+          ad_path.write_text(ad, encoding="utf-8")
+          print("SponsorBlock and additional ad filtering patches applied.")
+          PY
+
+      - name: Install dependencies and build userscript
+        working-directory: tizentube/mods
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Validate and publish bundle
+        run: |
+          test -s tizentube/dist/userScript.js
+          grep -q 'sponsor.ajay.app' tizentube/dist/userScript.js
+          cp tizentube/dist/userScript.js u.js
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add u.js
+          if ! git diff --cached --quiet; then
+            git commit -m "Build patched TizenTube userscript [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Upload patched userscript artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-tizentube-userscript
+          path: u.js
