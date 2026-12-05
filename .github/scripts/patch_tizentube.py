@@ -1,3 +1,4 @@
+# Build script for the TizenTube Cobalt Android userscript bundle.
 from pathlib import Path
 import sys
 
