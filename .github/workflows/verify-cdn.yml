@@ -1,0 +1,27 @@
+name: Verify TizenTube userscript CDN
+
+on:
+  push:
+    branches: [mainxx]
+    paths:
+      - "u.js"
+      - ".github/workflows/verify-cdn.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the exact JSDelivr URL used by the APK
+        run: |
+          curl -fL --retry 3 --retry-all-errors \
+            "https://cdn.jsdelivr.net/gh/sharkmantv/TizenTubeCobalt@mainxx/u.js" \
+            -o /tmp/u.js
+          cmp u.js /tmp/u.js
+          sha256sum u.js /tmp/u.js
+          grep -q "skipSegments" /tmp/u.js
+          grep -q "promotedVideoRenderer" /tmp/u.js
