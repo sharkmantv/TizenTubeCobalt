@@ -1,0 +1,67 @@
+name: Build and verify TizenTube Cobalt mod APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mainxx]
+    paths:
+      - ".github/scripts/build-mod-apk.py"
+      - ".github/workflows/build-mod-apk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out mod scripts and userscript
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install signing dependency
+        run: python -m pip install --disable-pip-version-check cryptography
+
+      - name: Download the exact original APK
+        run: |
+          curl -fL --retry 3 --retry-all-errors \
+            "https://github.com/reisxd/TizenTubeCobalt/releases/latest/download/cobalt-arm.apk" \
+            -o cobalt-arm.apk
+          echo "72a3527f520db3a1b414916ad96481244e451c41e272ae33344ae5e79abb37dd  cobalt-arm.apk" | sha256sum -c -
+
+      - name: Build mod from original APK
+        env:
+          SRC_APK: cobalt-arm.apk
+          OUT_APK: TizenTube-2.0.4-SponsorBlock-Updated.apk
+          KEY_OUT: /tmp/tizentube-ci-signing.p12
+          KEY_PASSWORD: CI-only-ephemeral-key
+        run: python .github/scripts/build-mod-apk.py
+
+      - name: Set up Android SDK build tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform and build tools
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Validate Android package, APK signature, and alignment
+        run: |
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          ZIPALIGN="$ANDROID_HOME/build-tools/36.0.0/zipalign"
+          "$AAPT" dump badging TizenTube-2.0.4-SponsorBlock-Updated.apk | tee badging.txt
+          grep -q "package: name='io.gh.reisxd.tizentube.cobalt.mod' versionCode='204'" badging.txt
+          "$APKSIGNER" verify --verbose --print-certs TizenTube-2.0.4-SponsorBlock-Updated.apk
+          "$ZIPALIGN" -c -P 16 4 TizenTube-2.0.4-SponsorBlock-Updated.apk
+
+      - name: Upload validated APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TizenTube-2.0.4-SponsorBlock-Updated
+          path: TizenTube-2.0.4-SponsorBlock-Updated.apk
+          if-no-files-found: error
