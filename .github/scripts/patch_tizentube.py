@@ -283,6 +283,90 @@ replace_once(
 )
 
 
+
+# VacuumTube parity: add SponsorBlock's "hook" category and use the direct
+# video-ID lookup as a fallback when the hash-prefix endpoint returns no match.
+replace_once(
+    sponsor,
+    "    'poi_highlight'\\n",
+    "    'poi_highlight',\\n      'hook'\\n",
+    "SponsorBlock hook category request",
+)
+replace_once(
+    sponsor,
+    """  poi_highlight: {
+    color: '#9b044c',
+    opacity: '0.7',
+    name: t('sponsorblock.segments.poi_highlight') || 'highlight'
+  }
+""",
+    """  poi_highlight: {
+    color: '#9b044c',
+    opacity: '0.7',
+    name: t('sponsorblock.segments.poi_highlight') || 'highlight'
+  },
+  hook: {
+    color: '#395699',
+    opacity: '0.7',
+    name: 'hook'
+  }
+""",
+    "SponsorBlock hook segment style",
+)
+replace_once(
+    sponsor,
+    """    if (configRead('enableSponsorBlockMusicOfftopic')) {
+      skippableCategories.push('music_offtopic');
+    }
+    return skippableCategories;
+""",
+    """    if (configRead('enableSponsorBlockMusicOfftopic')) {
+      skippableCategories.push('music_offtopic');
+    }
+    if (configRead('enableSponsorBlockHook')) {
+      skippableCategories.push('hook');
+    }
+    return skippableCategories;
+""",
+    "SponsorBlock hook automatic skipping",
+)
+config = root / "config.js"
+replace_once(
+    config,
+    "  enableSponsorBlockPreview: true,\\n",
+    "  enableSponsorBlockPreview: true,\\n  enableSponsorBlockHook: true,\\n",
+    "enable SponsorBlock hook by default",
+)
+replace_once(
+    sponsor,
+    """    const result = results.find((v) => v.videoID === this.videoID);
+""",
+    """    let result = results.find((v) => v.videoID === this.videoID);
+    if (!result) {
+      try {
+        const params = new URLSearchParams({
+          videoID: this.videoID,
+          service: 'YouTube',
+          categories: JSON.stringify(categories)
+        });
+        const directResponse = await fetch(`${sponsorblockAPI}/skipSegments?${params.toString()}`);
+        if (directResponse.ok) {
+          const directResults = await directResponse.json();
+          if (Array.isArray(directResults)) {
+            result = {
+              videoID: this.videoID,
+              segments: directResults
+            };
+          }
+        }
+      } catch (err) {
+        console.warn(this.videoID, 'SponsorBlock direct lookup failed:', err);
+      }
+    }
+""",
+    "SponsorBlock direct video-ID fallback",
+)
+
 updater = root / "features" / "updater.js"
 replace_once(
     updater,
