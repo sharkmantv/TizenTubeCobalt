@@ -282,4 +282,39 @@ replace_once(
     "shelf collection ad filtering",
 )
 
+
+updater = root / "features" / "updater.js"
+replace_once(
+    updater,
+    """function checkForUpdates(showNoUpdateToast) {
+    const currentAppVersion = window.h5vcc.tizentube.GetVersion();
+""",
+    """function isNewerVersion(candidate, current) {
+    const parts = (value) => String(value).split('.').map((part) => {
+        const match = part.match(/^\\d+/);
+        return match ? Number(match[0]) : 0;
+    });
+    const next = parts(candidate);
+    const installed = parts(current);
+    for (let i = 0; i < Math.max(next.length, installed.length); i++) {
+        const a = next[i] || 0;
+        const b = installed[i] || 0;
+        if (a > b) return true;
+        if (a < b) return false;
+    }
+    return false;
+}
+
+function checkForUpdates(showNoUpdateToast) {
+    const currentAppVersion = window.h5vcc.tizentube.GetVersion();
+""",
+    "semantic version comparison helper",
+)
+replace_once(
+    updater,
+    "            if (latestVersion !== currentAppVersion) {",
+    "            if (isNewerVersion(latestVersion, currentAppVersion)) {",
+    "prevent older upstream releases being offered as updates",
+)
+
 print("Patched SponsorBlock timing/recovery and expanded YouTube ad renderer filtering.")
